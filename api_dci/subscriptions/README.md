@@ -78,9 +78,12 @@ Content-Type: application/json
           "reg_record_type": "Person",
           "event_type": "REGISTER",
           "reg_record": {
-            "id": "uuid",
-            "first_name": "John",
-            "last_name": "Doe",
+            "identifier": [
+              {"type": "openimis_uuid", "value": "uuid", "system": "openimis"},
+              {"type": "openimis_id", "value": "uuid", "system": "openimis"}
+            ],
+            "name": {"given_name": "John", "family_name": "Doe", "full_name": "John Doe"},
+            "birth_date": "1990-01-15T00:00:00Z",
             ...
           }
         }
@@ -106,8 +109,8 @@ Control notification behavior via environment variables:
 # When True, api_dci binds handlers after the service signals
 # 'individual_service.create_or_update' (UPDATE event) and
 # 'individual_service.delete' (DEREGISTER event). A handler notifies only
-# when the signal's result has an id; it then sends the Person record
-# (id, first and last name, date of birth, json_ext) to each active
+# when the signal's result has an id; it then sends the SPDCI Person record
+# the Person search returns (PersonConverter) to each active
 # subscription whose event type matches, whose account may read the person
 # (see Security) and whose filter matches the record that account reads.
 DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL=False
@@ -190,7 +193,7 @@ Audit log of all notification attempts:
 ## Error Handling
 
 - **No sender_uri**: Notification skipped, logged as failure
-- **HTTP 4xx/5xx**: Logged as failure with status code
+- **HTTP 3xx/4xx/5xx**: Logged as failure with status code; a redirect is not followed
 - **Timeout**: Logged as failure with timeout message
 - **Network error**: Logged as failure with exception
 - **Invalid headers**: Logged as failure
@@ -212,9 +215,11 @@ See test files in `tests/` directory for:
   the person through the DCI API when the event occurs: the account is active, holds the person query right 195701
   and has the person among its `visible_persons` (deleted persons included for DEREGISTER). Any other subscription
   is sent nothing.
+- The record is the SPDCI Person record the Person search returns (`PersonConverter`): it holds no `json_ext`
+  key other than sex, phone, email and address.
 - The record each subscription receives is masked for its account (`mask_person`) unless that account holds the
   masked-data right; each subscription receives its own copy of the person.
 - A notification is posted only to a `sender_uri` that passes `callback_allowed` (https, a host listed in
-  `callback_allowed_hosts`)
+  `callback_allowed_hosts`); a redirect answer is not followed
 - Optional callback_headers for custom auth (encrypted in DB)
 - Signature field reserved for future message signing

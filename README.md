@@ -326,8 +326,9 @@ it is. A superuser unsubscribes any code.
 A person notification reaches a subscription only when the account that created it may read
 the person through the DCI API at the time of the event: the account is active, holds the
 person query right (195701) and has the person among the persons of its locations. The
-record is masked for that account unless it holds the masked-data right, and the
-subscription's `sender_uri` must pass the allowed callback hosts (`callback_allowed_hosts`).
+record is the SPDCI Person record the Person search returns, masked for that account unless
+it holds the masked-data right. The subscription's `sender_uri` must pass the allowed
+callback hosts (`callback_allowed_hosts`), and a redirect answer is not followed.
 
 Sync and async search of a record provider type require the provider's right instead
 (see Record Providers).

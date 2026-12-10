@@ -87,6 +87,7 @@ def notify_person_event(event_type, individual):
                 resource_type='Person',
                 resource_record=record,
                 subscriptions=[subscription],
+                resource_id=str(person_id),
             )
             notified += 1
         except Exception as e:
@@ -98,10 +99,12 @@ def notify_person_event(event_type, individual):
 
 
 def subscriber_person_record(subscription, person_id, include_deleted=False):
-    """The record of person ``person_id`` for ``subscription``, as the account that created the subscription
-    reads it through the DCI API: None unless that account is active, holds the DCI person query right and has
-    the person among its ``visible_persons`` (deleted persons included with ``include_deleted``). The fields
-    are masked unless the account holds the masked-data right. The person is read afresh for each call."""
+    """The SPDCI Person record of person ``person_id`` for ``subscription``, built by ``PersonConverter`` as the
+    Person search and detail endpoints build it, for the account that created the subscription. None unless that
+    account is active, holds the DCI person query right and has the person among its ``visible_persons`` (deleted
+    persons included with ``include_deleted``). The fields are masked unless the account holds the masked-data
+    right. The person is read afresh for each call."""
+    from .converters.person_converter import PersonConverter
     from .masking import mask_person
     from .permissions import holds_person_query_right
     from .person_search import visible_persons
@@ -112,42 +115,4 @@ def subscriber_person_record(subscription, person_id, include_deleted=False):
     person = visible_persons(account, include_deleted=include_deleted).filter(id=person_id).first()
     if person is None:
         return None
-    return _individual_to_dict(mask_person(account, person))
-
-
-def _individual_to_dict(individual) -> dict:
-    """
-    Convert Individual model to SPDCI Person/Farmer record dict.
-
-    Args:
-        individual: Individual model instance
-
-    Returns:
-        Dict representation for SPDCI notify
-    """
-    try:
-        # Basic fields
-        record = {
-            'id': str(individual.id),
-            'first_name': individual.first_name,
-            'last_name': individual.last_name,
-            # A masked dob holds the string mask.
-            'dob': individual.dob.isoformat() if hasattr(individual.dob, 'isoformat') else individual.dob,
-        }
-
-        # Add JSON extension data if available
-        if hasattr(individual, 'json_ext') and individual.json_ext:
-            record['json_ext'] = individual.json_ext
-
-        # Add identifiers if available
-        # Note: This depends on Individual model structure
-        # Adjust based on actual model fields
-
-        return record
-
-    except Exception as e:
-        logger.error(f"Error converting Individual to dict: {exception_trace(e)}")
-        return {
-            'id': str(getattr(individual, 'id', 'unknown')),
-            'error': 'Failed to serialize Individual'
-        }
+    return PersonConverter.individual_to_dci_person(mask_person(account, person))

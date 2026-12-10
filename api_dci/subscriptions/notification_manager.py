@@ -44,6 +44,7 @@ class DCINotificationManager:
         resource_type: str,
         resource_record: dict,
         subscriptions: List[DCISubscription],
+        resource_id: str = None,
     ) -> Iterable[DCINotificationLog]:
         """
         Notify all subscribers about a resource change event.
@@ -53,10 +54,14 @@ class DCINotificationManager:
             resource_type: Person, Farmer, or Member
             resource_record: The full resource record dict
             subscriptions: List of subscriptions to notify
+            resource_id: ID of the resource for the notification log (default: the record's ``id``)
 
         Returns:
             List of notification log entries
         """
+        if resource_id is None:
+            resource_id = resource_record.get('id', 'unknown')
+
         if not subscriptions:
             logger.debug(f"No subscriptions to notify for {event_type} {resource_type}")
             return []
@@ -104,7 +109,7 @@ class DCINotificationManager:
                         result=result,
                         event_type=event_type,
                         resource_type=resource_type,
-                        resource_id=resource_record.get('id', 'unknown')
+                        resource_id=resource_id
                     )
                     notification_logs.append(log_entry)
 
@@ -122,7 +127,7 @@ class DCINotificationManager:
                     ),
                     event_type=event_type,
                     resource_type=resource_type,
-                    resource_id=resource_record.get('id', 'unknown')
+                    resource_id=resource_id
                 )
                 notification_logs.append(log_entry)
 
