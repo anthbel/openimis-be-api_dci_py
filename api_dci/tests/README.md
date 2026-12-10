@@ -277,7 +277,8 @@ user's locations.
 
 **Solution:**
 ```python
-# The user of LogInMixin.get_or_create_user_api() holds the DCI person rights through a role.
+# The user of LogInMixin.get_or_create_user_api() holds the DCI person rights and the subscription right
+# through a role.
 # Any other user needs a role carrying them, and districts covering the persons it reads:
 from core.test_helpers import create_right_only_user
 user = create_right_only_user("reader", ["gql_dci_person_search_perms"], ["R1D1"])

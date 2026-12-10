@@ -27,7 +27,8 @@ class LogInMixin:
         """
         Get or create a test user for API authentication.
 
-        The user holds the DCI person rights through a role, in the district of ``dci_village``.
+        The user holds the DCI person rights and the subscription right through a role, in the district of
+        ``dci_village``.
 
         Returns:
             User: Test user instance
@@ -60,7 +61,7 @@ class LogInMixin:
 
     @staticmethod
     def _dci_role():
-        """The role holding the DCI person rights."""
+        """The role holding the DCI person rights and the subscription right."""
         from core.test_helpers import _sync_role_rights, create_test_role
         from api_dci.apps import ApiDciConfig
 
@@ -68,7 +69,7 @@ class LogInMixin:
         _sync_role_rights(role, [
             int(right)
             for rights in (ApiDciConfig.gql_dci_person_search_perms, ApiDciConfig.gql_dci_person_create_perms,
-                           ApiDciConfig.gql_dci_person_update_perms)
+                           ApiDciConfig.gql_dci_person_update_perms, ApiDciConfig.gql_dci_subscription_create_perms)
             for right in rights
         ])
         return role
