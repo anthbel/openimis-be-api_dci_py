@@ -64,6 +64,14 @@ class DCIPersonCreatePermissions(DCIPersonPermissions):
     }
 
 
+class DCISubscriptionPermissions(DCIPersonPermissions):
+    """Permission class for subscribe and unsubscribe: POST requires the subscription create right."""
+
+    permission_map = {
+        'POST': ('subscription', 'create'),
+    }
+
+
 class RecordProviderPermission(BasePermission):
     """Gate of one record provider: POST requires the right named by its required_right()."""
 

@@ -8,13 +8,16 @@ from core.rights_declaration import RightsDeclaration
 MODULE_NAME = 'api_dci'
 
 # Rights by entity then action, in the module block 195700-195799. The person query right opens the Person
-# search and detail endpoints and the other endpoints gated by DCIPersonPermissions (subscriptions, notify,
-# callbacks, transaction status).
+# search and detail endpoints and the other endpoints gated by DCIPersonPermissions (notify, callbacks,
+# transaction status). The subscription create right opens subscribe and unsubscribe.
 DJANGO_PERMS = {
     "person": {
         "query": ("api_dci.view_dci_person", 195701),
         "create": ("api_dci.add_dci_person", 195702),
         "update": ("api_dci.change_dci_person", 195703),
+    },
+    "subscription": {
+        "create": ("api_dci.add_dcisubscription", 195711),
     },
 }
 
@@ -22,6 +25,7 @@ _PERM_CFG = {
     "gql_dci_person_search_perms": ("person", "query"),
     "gql_dci_person_create_perms": ("person", "create"),
     "gql_dci_person_update_perms": ("person", "update"),
+    "gql_dci_subscription_create_perms": ("subscription", "create"),
 }
 
 RIGHTS = RightsDeclaration(MODULE_NAME, DJANGO_PERMS, _PERM_CFG)
@@ -47,6 +51,7 @@ class ApiDciConfig(AppConfig):
     gql_dci_person_search_perms = RIGHTS.perms("person", "query")
     gql_dci_person_create_perms = RIGHTS.perms("person", "create")
     gql_dci_person_update_perms = RIGHTS.perms("person", "update")
+    gql_dci_subscription_create_perms = RIGHTS.perms("subscription", "create")
 
     record_providers = {}
     callback_allowed_hosts = []

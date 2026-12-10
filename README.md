@@ -306,9 +306,22 @@ The module declares its openIMIS rights in `api_dci/apps.py` (`DJANGO_PERMS`, `_
 
 | Right | Name | Config key | Opens |
 | --- | --- | --- | --- |
-| 195701 | `api_dci.view_dci_person` | `gql_dci_person_search_perms` | Person detail, sync and async search, subscribe, unsubscribe, notify, the callbacks, transaction status |
+| 195701 | `api_dci.view_dci_person` | `gql_dci_person_search_perms` | Person detail, sync and async search, notify, the callbacks, transaction status |
 | 195702 | `api_dci.add_dci_person` | `gql_dci_person_create_perms` | `POST registry/person` |
 | 195703 | `api_dci.change_dci_person` | `gql_dci_person_update_perms` | `PUT registry/person/{id}/update` |
+| 195711 | `api_dci.add_dcisubscription` | `gql_dci_subscription_create_perms` | `POST registry/subscribe`, `POST registry/unsubscribe` |
+
+Core maps each name to its right code at startup and after `migrate` (`core.rights_sync`).
+`api_dci.add_dcisubscription` is Django's model permission of `DCISubscription`, so the
+subscription right needs no migration.
+
+### Subscriptions
+
+Subscribing has its own right, 195711; the person query right does not open subscribe or
+unsubscribe, and 195711 opens no person endpoint. Each subscription is saved with the
+caller as `user_created`. Unsubscribe applies to the caller's subscriptions: a code the
+caller did not create is answered as an unknown code is, and the subscription is left as
+it is. A superuser unsubscribes any code.
 
 Sync and async search of a record provider type require the provider's right instead
 (see Record Providers).

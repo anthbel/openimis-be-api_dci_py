@@ -19,7 +19,7 @@ from ..serializers import (
     DCIUnsubscribeRequestSerializer,
     DCIUnsubscribeResponseSerializer,
 )
-from ..permissions import DCIPersonPermissions
+from ..permissions import DCISubscriptionPermissions
 from ..models import DCISubscription
 from ..utils.log_safety import error_fields, error_text, log_error
 
@@ -49,7 +49,7 @@ logger = logging.getLogger(__name__)
     }
 )
 @api_view(['POST'])
-@permission_classes([DCIPersonPermissions])
+@permission_classes([DCISubscriptionPermissions])
 def subscribe(request):
     """
     DCI subscribe endpoint for event subscriptions.
@@ -180,7 +180,7 @@ def subscribe(request):
     }
 )
 @api_view(['POST'])
-@permission_classes([DCIPersonPermissions])
+@permission_classes([DCISubscriptionPermissions])
 def unsubscribe(request):
     """
     DCI unsubscribe endpoint for canceling event subscriptions.
@@ -213,6 +213,11 @@ def unsubscribe(request):
         transaction_id = message_data['transaction_id']
         unsubscribe_requests = message_data.get('unsubscribe_request', [])
 
+        # A caller acts on the subscriptions it created; any other code reads as unknown. A superuser acts on all.
+        subscriptions = DCISubscription.objects.filter(is_deleted=False)
+        if not request.user.is_superuser:
+            subscriptions = subscriptions.filter(user_created=request.user)
+
         # Process each unsubscribe request (if any provided)
         unsubscribe_results = []
 
@@ -222,10 +227,7 @@ def unsubscribe(request):
 
             try:
                 # Check if subscription exists and get current status
-                subscription = DCISubscription.objects.filter(
-                    subscription_code=subscription_id,
-                    is_deleted=False
-                ).first()
+                subscription = subscriptions.filter(subscription_code=subscription_id).first()
 
                 if not subscription:
                     logger.warning(
@@ -258,9 +260,8 @@ def unsubscribe(request):
                 if not user:
                     user = User.objects.filter(i_user_id=1).first()
 
-                updated_count = DCISubscription.objects.filter(
+                updated_count = subscriptions.filter(
                     subscription_code=subscription_id,
-                    is_deleted=False,
                     status=DCISubscription.SubscriptionStatus.ACTIVE  # Only update if still active
                 ).update(
                     status=DCISubscription.SubscriptionStatus.INACTIVE,

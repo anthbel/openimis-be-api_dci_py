@@ -205,7 +205,8 @@ See test files in `tests/` directory for:
 
 ## Security
 
-- Subscriptions require authentication (DCIPersonPermissions)
+- Subscribe and unsubscribe require the subscription right 195711 (DCISubscriptionPermissions)
+- Unsubscribe applies to the caller's subscriptions; a code the caller did not create is answered as an unknown code
 - Optional callback_headers for custom auth (encrypted in DB)
 - HTTPS recommended for sender_uri endpoints
 - Signature field reserved for future message signing
