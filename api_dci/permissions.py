@@ -12,6 +12,13 @@ from .record_providers import search_target
 logger = logging.getLogger(__name__)
 
 
+def holds_person_query_right(user):
+    """Whether ``user`` holds one of the DCI person query rights; none is held while none is configured."""
+    from .apps import configured_perms
+    rights = configured_perms('person', 'query')
+    return bool(rights) and any(user.has_perm(right) is True for right in rights)
+
+
 class DCIPersonPermissions(BasePermission):
     """
     Permission class for DCI Person API endpoints.

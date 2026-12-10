@@ -107,8 +107,9 @@ Control notification behavior via environment variables:
 # 'individual_service.create_or_update' (UPDATE event) and
 # 'individual_service.delete' (DEREGISTER event). A handler notifies only
 # when the signal's result has an id; it then sends the Person record
-# (id, first and last name, date of birth, json_ext) to every active
-# subscription whose event type and filter match.
+# (id, first and last name, date of birth, json_ext) to each active
+# subscription whose event type matches, whose account may read the person
+# (see Security) and whose filter matches the record that account reads.
 DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL=False
 
 # HTTP timeout for notifications in seconds (default: 30)
@@ -207,6 +208,13 @@ See test files in `tests/` directory for:
 
 - Subscribe and unsubscribe require the subscription right 195711 (DCISubscriptionPermissions)
 - Unsubscribe applies to the caller's subscriptions; a code the caller did not create is answered as an unknown code
+- A person notification reaches a subscription only when the account that created it (`user_created`) may read
+  the person through the DCI API when the event occurs: the account is active, holds the person query right 195701
+  and has the person among its `visible_persons` (deleted persons included for DEREGISTER). Any other subscription
+  is sent nothing.
+- The record each subscription receives is masked for its account (`mask_person`) unless that account holds the
+  masked-data right; each subscription receives its own copy of the person.
+- A notification is posted only to a `sender_uri` that passes `callback_allowed` (https, a host listed in
+  `callback_allowed_hosts`)
 - Optional callback_headers for custom auth (encrypted in DB)
-- HTTPS recommended for sender_uri endpoints
 - Signature field reserved for future message signing
