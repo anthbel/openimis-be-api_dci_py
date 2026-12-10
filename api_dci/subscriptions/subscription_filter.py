@@ -75,6 +75,10 @@ class DCISubscriptionFilter:
 
         return valid_subscriptions
 
+    def matches(self, subscription: DCISubscription, resource_data: dict) -> bool:
+        """Whether ``resource_data`` matches the filter criteria of ``subscription``."""
+        return self._matches_filter_criteria(subscription, resource_data)
+
     def _matches_filter_criteria(
         self,
         subscription: DCISubscription,

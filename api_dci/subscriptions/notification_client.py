@@ -152,10 +152,12 @@ class DCINotificationClient:
                 f"Sending DCI notification for subscription {subscription.subscription_code}"
             )
 
+            # A redirect is not followed: the payload goes to the subscription's sender_uri only.
             async with session.post(
                 url=subscription.sender_uri,
                 headers=headers,
-                data=payload_bytes
+                data=payload_bytes,
+                allow_redirects=False,
             ) as response:
                 status_code = response.status
 
@@ -165,7 +167,8 @@ class DCINotificationClient:
                 except Exception:
                     response_body = await response.text()
 
-                if status_code >= 400:
+                # A redirect answer counts as a failure: the notification was not delivered.
+                if status_code >= 300:
                     logger.error(
                         f"Notification to {subscription.subscription_code} failed "
                         f"with status {status_code}"

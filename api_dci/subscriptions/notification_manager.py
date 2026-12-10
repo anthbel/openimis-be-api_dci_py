@@ -9,6 +9,7 @@ from datetime import datetime
 from typing import List, Dict, Iterable
 
 from core.datetimes import ad_datetime
+from ..callback_hosts import callback_allowed
 from ..models import DCISubscription, DCINotificationLog
 from ..configurations import DCIConfig
 from ..utils.log_safety import exception_trace
@@ -43,6 +44,7 @@ class DCINotificationManager:
         resource_type: str,
         resource_record: dict,
         subscriptions: List[DCISubscription],
+        resource_id: str = None,
     ) -> Iterable[DCINotificationLog]:
         """
         Notify all subscribers about a resource change event.
@@ -52,23 +54,27 @@ class DCINotificationManager:
             resource_type: Person, Farmer, or Member
             resource_record: The full resource record dict
             subscriptions: List of subscriptions to notify
+            resource_id: ID of the resource for the notification log (default: the record's ``id``)
 
         Returns:
             List of notification log entries
         """
+        if resource_id is None:
+            resource_id = resource_record.get('id', 'unknown')
+
         if not subscriptions:
             logger.debug(f"No subscriptions to notify for {event_type} {resource_type}")
             return []
 
-        # Filter out subscriptions without sender_uri
+        # A subscription is sent nothing unless its sender_uri passes callback_allowed.
         valid_subscriptions = [
             sub for sub in subscriptions
-            if sub.sender_uri
+            if sub.sender_uri and callback_allowed(sub.sender_uri)
         ]
 
         if not valid_subscriptions:
             logger.warning(
-                f"No valid subscriptions with sender_uri for {event_type} {resource_type}"
+                f"No subscription with a sender_uri to an allowed callback host for {event_type} {resource_type}"
             )
             return []
 
@@ -103,7 +109,7 @@ class DCINotificationManager:
                         result=result,
                         event_type=event_type,
                         resource_type=resource_type,
-                        resource_id=resource_record.get('id', 'unknown')
+                        resource_id=resource_id
                     )
                     notification_logs.append(log_entry)
 
@@ -121,7 +127,7 @@ class DCINotificationManager:
                     ),
                     event_type=event_type,
                     resource_type=resource_type,
-                    resource_id=resource_record.get('id', 'unknown')
+                    resource_id=resource_id
                 )
                 notification_logs.append(log_entry)
 

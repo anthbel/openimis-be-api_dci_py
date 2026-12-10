@@ -44,14 +44,15 @@ def allowed_location_ids(user):
     return extend_allowed_locations(LocationManager().get_allowed_ids(user), True, LocationConfig.location_types)
 
 
-def visible_persons(user):
-    """The non-deleted persons ``user`` may read and write; none without a user. Unless unrestricted, a person
-    counts when its own location is in the user's locations, or when it has a location and a household whose
-    location is in them: a person or a household without a location is no one's."""
+def visible_persons(user, include_deleted=False):
+    """The non-deleted persons ``user`` may read and write, the deleted ones too with ``include_deleted``; none
+    without a user. Unless unrestricted, a person counts when its own location is in the user's locations, or
+    when it has a location and a household whose location is in them: a person or a household without a location
+    is no one's."""
     from django.db.models import Q
     from individual.models import GroupIndividual, Individual
 
-    persons = Individual.objects.filter(is_deleted=False)
+    persons = Individual.objects.all() if include_deleted else Individual.objects.filter(is_deleted=False)
     if user is None:
         return Individual.objects.none()
     if _unrestricted(user):
