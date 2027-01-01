@@ -17,7 +17,7 @@ The notification system follows the SPDCI FR (Farmer Registry) specification for
                            ▼
 ┌─────────────────────────────────────────────────────────────┐
 │                   Django Service Signals                     │
-│            (individual_service.create_or_update)             │
+│   (individual_service.create/update/delete/undo_delete)      │
 └──────────────────────────┬──────────────────────────────────┘
                            │
                            ▼
@@ -95,10 +95,32 @@ Content-Type: application/json
 
 ## Event Types
 
-- **REGISTER**: New Individual created
+- **REGISTER**: New Individual created, or a deleted one restored
 - **UPDATE**: Existing Individual updated
 - **DEREGISTER**: Individual deleted/deactivated
 - **ALL**: Subscription receives all event types
+
+## What Notifies
+
+A successful call of `IndividualService.create`, `update`, `delete` or `undo_delete` notifies its person once, after
+the transaction commits. A call that fails, a transaction rolled back and a change waiting for an approval task
+notify nobody; the approved task calls the service, which then notifies.
+
+What saves a person without calling the service notifies nobody: a file upload (creation and update), the location a
+person takes from its household, a duplicate merge, and the Person create and update endpoints of this module.
+Neither does a change of household membership.
+
+The record is read when the notification is sent, so each subscription receives the person as it is then. An update
+after which the subscription's account may no longer read the person sends it nothing: the account is not given a
+record it may not read, and the registry does not keep who could read the person before. Its next search no longer
+returns the person.
+
+The notifications are sent outside the saving request: by the Celery task `api_dci.notify_person` when core's
+`async_mutations` is on (the order of delivery is then not guaranteed), otherwise by one thread per process, in the
+order saved, with a queue in memory that is lost when the process is killed. Each person is one POST per subscription,
+one after the other: 10,000 persons created through the service are 10,000 POSTs to each subscription that may read
+them, and a file upload of 10,000 persons is none. A subscription whose last notification got no HTTP answer (timeout,
+failed connection) is sent no person notification for 5 minutes; those of that time are not sent later.
 
 ## Configuration
 
@@ -107,10 +129,10 @@ Control notification behavior via environment variables:
 ```bash
 # Enable/disable Individual notifications (default: False)
 # When True, api_dci binds handlers after the service signals
-# 'individual_service.create_or_update' (UPDATE event) and
-# 'individual_service.delete' (DEREGISTER event). A handler notifies only
-# when the signal's result has an id; it then sends the SPDCI Person record
-# the Person search returns (PersonConverter) to each active
+# 'individual_service.create' and 'individual_service.undo_delete' (REGISTER
+# event), 'individual_service.update' (UPDATE event) and
+# 'individual_service.delete' (DEREGISTER event). A handler sends the SPDCI
+# Person record the Person search returns (PersonConverter) to each active
 # subscription whose event type matches, whose account may read the person
 # (see Security) and whose filter matches the record that account reads.
 DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL=False
@@ -133,7 +155,7 @@ SPDCI_REGISTRY_TYPE=FR
    - Must provide `sender_uri` for callbacks
 
 2. **Event occurs**: Individual is created/updated/deleted
-   - Django service signal fired
+   - Django service signal fired, notification queued once the transaction commits
    - `DCISubscriptionFilter` finds matching subscriptions
    - `DCINotificationManager` builds SPDCI notify payload
    - `DCINotificationClient` sends async HTTP POST to each subscriber
@@ -148,24 +170,29 @@ SPDCI_REGISTRY_TYPE=FR
    - Subscription status changed to INACTIVE
    - No more notifications sent
 
-## Filter Criteria (Future Enhancement)
+## Filter Criteria
 
-Subscriptions can include optional `filter_criteria` to receive only matching events:
+The optional `filter` of a subscription narrows the persons it is notified of:
 
 ```json
 {
   "filter": {
+    "reg_record_type": "Person",
     "idtype-value": {
-      "id_type": "NATIONAL_ID",
-      "id_value": "123456"
+      "id_type": "openimis_id",
+      "id_value": "<person uuid>"
     }
   }
 }
 ```
 
-Currently, filter evaluation is basic. Full implementation planned for:
-- `expression`: JSONPath-like expressions
-- `predicate`: Complex filter predicates
+- `reg_record_type`: the record type the subscription is for. One for another type than `Person` receives no person;
+  without it the subscription receives persons.
+- `idtype-value`: an identifier of the record, its type and value as the record's `identifier` list gives them
+  (`openimis_id`, `openimis_uuid`).
+
+A filter with any other key, `expression` and `predicate` included, or that cannot be read, matches no person: the
+subscription is sent nothing and a warning is logged.
 
 ## Database Tables
 
@@ -175,7 +202,7 @@ Stores active and inactive subscriptions with:
 - `sender_id`: Subscriber system ID
 - `sender_uri`: Callback URL
 - `event_type`: REGISTER/UPDATE/DEREGISTER/ALL
-- `filter_criteria`: Optional JSON filter
+- `filter_criteria`: Optional JSON filter (see Filter Criteria)
 - `status`: ACTIVE/INACTIVE/SUSPENDED
 - `expiring`: Optional expiration date
 
@@ -194,8 +221,8 @@ Audit log of all notification attempts:
 
 - **No sender_uri**: Notification skipped, logged as failure
 - **HTTP 3xx/4xx/5xx**: Logged as failure with status code; a redirect is not followed
-- **Timeout**: Logged as failure with timeout message
-- **Network error**: Logged as failure with exception
+- **Timeout**: Logged as failure with timeout message; the subscription is then paused (see What Notifies)
+- **Network error**: Logged as failure with exception; the subscription is then paused (see What Notifies)
 - **Invalid headers**: Logged as failure
 
 Notifications are fire-and-forget with no automatic retry. Subscribers should implement idempotency and handle duplicate notifications.
@@ -212,7 +239,7 @@ See test files in `tests/` directory for:
 - Subscribe and unsubscribe require the subscription right 195711 (DCISubscriptionPermissions)
 - Unsubscribe applies to the caller's subscriptions; a code the caller did not create is answered as an unknown code
 - A person notification reaches a subscription only when the account that created it (`user_created`) may read
-  the person through the DCI API when the event occurs: the account is active, holds the person query right 195701
+  the person through the DCI API when it is sent: the account is active, holds the person query right 195701
   and has the person among its `visible_persons` (deleted persons included for DEREGISTER). Any other subscription
   is sent nothing.
 - The record is the SPDCI Person record the Person search returns (`PersonConverter`): it holds no `json_ext`

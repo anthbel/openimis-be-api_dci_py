@@ -1,12 +1,10 @@
-"""Person notifications on the individual signal: each subscription receives a person only when the account that
-created it may read that person through the DCI API, with the fields masked to that account.
+"""Person notifications: each subscription receives a person only when the account that created it may read that
+person through the DCI API, with the fields masked to that account.
 
-The handlers are those ``bind_service_signals`` binds with DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL on, captured without
-binding them to the real service signals. The HTTP client is replaced: each test reads the payloads it was given.
-The notification client itself is tested against loopback HTTP servers.
+The HTTP client is replaced: each test reads the payloads it was given. The notification client itself is tested
+against loopback HTTP servers. The service calls that send a notification are tested in ``test_person_signals``.
 """
 import json
-import os
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
@@ -29,14 +27,6 @@ from api_dci.tests.utils import CALLBACK_HOST, allow_callback_host
 
 SUBSCRIPTION_CREATE = "195711"
 NOTIFY_URI = f"https://{CALLBACK_HOST}/notify"
-
-
-def bound_handlers():
-    """The handlers ``bind_service_signals`` binds with the setting on, by signal name."""
-    with mock.patch.dict(os.environ, {"DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL": "true"}), \
-            mock.patch.object(signals, "bind_service_signal") as bind:
-        signals.bind_service_signals()
-    return {call.args[0]: call.args[1] for call in bind.call_args_list}
 
 
 @override_settings(ROW_SECURITY=True)
@@ -76,7 +66,6 @@ class PersonNotificationScopeTest(TestCase):
         client = mock.patch.object(DCINotificationClient, "propagate_notifications", side_effect=self._record)
         client.start()
         self.addCleanup(client.stop)
-        self.handlers = bound_handlers()
         self.person = Individual(
             first_name="Notifyfirst", last_name="Notifylast", dob="1990-01-15", location=self.village,
             json_ext={"phone": "+25779000002", "sex": "female", "income_band": "Notifyincome"})
@@ -95,7 +84,7 @@ class PersonNotificationScopeTest(TestCase):
         return subscription
 
     def update(self):
-        self.handlers["individual_service.create_or_update"](result=self.person)
+        signals.notify_person_event("UPDATE", str(self.person.id))
 
     def records(self):
         """The records sent, by subscription code."""
@@ -162,7 +151,7 @@ class PersonNotificationScopeTest(TestCase):
         self.subscribe(self.masked_reader, "sub-notify-masked")
         self.subscribe(self.far_reader, "sub-notify-far")
         self.person.delete(user=self.admin)
-        self.handlers["individual_service.delete"](result=self.person)
+        signals.notify_person_event("DEREGISTER", str(self.person.id))
         records = self.records()
         self.assertEqual(list(records), ["sub-notify-masked"])
         self.assertIn({"type": "openimis_id", "value": str(self.person.id), "system": "openimis"},
