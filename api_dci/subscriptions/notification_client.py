@@ -20,7 +20,8 @@ logger = logging.getLogger(__name__)
 
 @dataclass
 class SubscriberNotificationOutput:
-    """Result of a notification attempt to a subscriber"""
+    """Result of a notification attempt to a subscriber. ``reason_of_failure`` is kept in the notification log: an HTTP
+    status, a timeout or an exception's class, never the subscriber's answer, which can repeat the record."""
     subscription: DCISubscription
     notification_success: bool
     http_status_code: int = None
@@ -110,7 +111,7 @@ class DCINotificationClient:
                         SubscriberNotificationOutput(
                             subscription=subscribers[i],
                             notification_success=False,
-                            reason_of_failure=str(result)
+                            reason_of_failure=type(result).__name__
                         )
                     )
                 else:
@@ -161,12 +162,6 @@ class DCINotificationClient:
             ) as response:
                 status_code = response.status
 
-                # Try to read response body
-                try:
-                    response_body = await response.json()
-                except Exception:
-                    response_body = await response.text()
-
                 # A redirect answer counts as a failure: the notification was not delivered.
                 if status_code >= 300:
                     logger.error(
@@ -177,7 +172,7 @@ class DCINotificationClient:
                         subscription=subscription,
                         notification_success=False,
                         http_status_code=status_code,
-                        reason_of_failure=f"HTTP {status_code}: {response_body}"
+                        reason_of_failure=f"HTTP {status_code}"
                     )
                 else:
                     logger.info(
@@ -207,7 +202,7 @@ class DCINotificationClient:
             return SubscriberNotificationOutput(
                 subscription=subscription,
                 notification_success=False,
-                reason_of_failure=str(e)
+                reason_of_failure=type(e).__name__
             )
 
     def _prepare_headers(self, subscription: DCISubscription) -> Dict[str, str]:

@@ -123,7 +123,7 @@ class DCINotificationManager:
                     result=SubscriberNotificationOutput(
                         subscription=subscription,
                         notification_success=False,
-                        reason_of_failure=str(e)
+                        reason_of_failure=type(e).__name__
                     ),
                     event_type=event_type,
                     resource_type=resource_type,

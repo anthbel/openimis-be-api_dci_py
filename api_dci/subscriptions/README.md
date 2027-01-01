@@ -163,7 +163,7 @@ SPDCI_REGISTRY_TYPE=FR
 3. **Logging**: All notification attempts logged in `tblDCINotificationLog`
    - Success/failure status
    - HTTP status code
-   - Error message if failed
+   - Status or exception class if failed
    - Correlation ID for tracking
 
 4. **Unsubscribe**: External system calls `POST /api/api_dci/registry/unsubscribe`
@@ -214,7 +214,7 @@ Audit log of all notification attempts:
 - `resource_id`: ID of changed resource
 - `notified_successfully`: Boolean success flag
 - `http_status_code`: HTTP response code
-- `error`: Error message if failed
+- `error`: Why it failed: the HTTP status, a timeout or the exception's class; never the subscriber's answer
 - `correlation_id`: Tracking identifier
 
 ## Error Handling
@@ -222,7 +222,7 @@ Audit log of all notification attempts:
 - **No sender_uri**: Notification skipped, logged as failure
 - **HTTP 3xx/4xx/5xx**: Logged as failure with status code; a redirect is not followed
 - **Timeout**: Logged as failure with timeout message; the subscription is then paused (see What Notifies)
-- **Network error**: Logged as failure with exception; the subscription is then paused (see What Notifies)
+- **Network error**: Logged as failure with the exception's class; the subscription is then paused (see What Notifies)
 - **Invalid headers**: Logged as failure
 
 Notifications are fire-and-forget with no automatic retry. Subscribers should implement idempotency and handle duplicate notifications.

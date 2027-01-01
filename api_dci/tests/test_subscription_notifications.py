@@ -180,9 +180,26 @@ class _Recorder(BaseHTTPRequestHandler):
         pass
 
 
-class NotificationClientRedirectTest(SimpleTestCase):
-    def serve(self, status, location=None):
-        server = HTTPServer(("127.0.0.1", 0), _Recorder)
+class _Echo(BaseHTTPRequestHandler):
+    """Repeats each request it refuses: in the body of an answer of the server's ``status``, alone without one."""
+
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.server.status:
+            self.send_response(self.server.status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+        self.wfile.write(body)
+        self.close_connection = True
+
+    def log_message(self, *args):
+        pass
+
+
+class NotificationClientTest(SimpleTestCase):
+    def serve(self, status, location=None, handler=_Recorder):
+        server = HTTPServer(("127.0.0.1", 0), handler)
         server.status, server.location, server.posted = status, location, []
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
@@ -206,3 +223,14 @@ class NotificationClientRedirectTest(SimpleTestCase):
                 self.assertEqual(elsewhere.posted, [])
                 self.assertFalse(results[0].notification_success)
                 self.assertEqual(results[0].http_status_code, status)
+
+    def test_the_reason_of_a_failure_holds_no_part_of_the_subscribers_answer(self):
+        for status, reason in ((422, "HTTP 422"), (None, "ClientResponseError")):
+            with self.subTest(status=status):
+                server = self.serve(status, handler=_Echo)
+                result, = DCINotificationClient(timeout_seconds=5).propagate_notifications(
+                    notification_payload={"message": {"name": "Echoedname"}},
+                    subscribers=[DCISubscription(subscription_code=f"sub-echo-{status}",
+                                                 sender_uri=f"http://127.0.0.1:{server.server_port}/notify")])
+                self.assertEqual((result.notification_success, result.http_status_code, result.reason_of_failure),
+                                 (False, status, reason))
