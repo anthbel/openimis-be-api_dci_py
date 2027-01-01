@@ -7,6 +7,7 @@ values. The querysets are lazy, so building one checks the filters without readi
 """
 from django.contrib.auth.models import AnonymousUser
 
+from .person_filters import filter_persons
 from .record_providers import InvalidSearchRequest
 
 # The predicate attributes a DCI search may name, each with the Individual field or json_ext key it reads. A
@@ -45,21 +46,28 @@ def allowed_location_ids(user):
 
 
 def visible_persons(user, include_deleted=False):
-    """The non-deleted persons ``user`` may read and write, the deleted ones too with ``include_deleted``; none
-    without a user. Unless unrestricted, a person counts when its own location is in the user's locations, or
-    when it has a location and a household whose location is in them: a person or a household without a location
-    is no one's."""
-    from django.db.models import Q
-    from individual.models import GroupIndividual, Individual
+    """The non-deleted persons ``user`` may read and write, the deleted ones too with ``include_deleted``: those of
+    its locations that every registered person filter (``person_filters``) keeps; none without a user."""
+    from individual.models import Individual
 
-    persons = Individual.objects.all() if include_deleted else Individual.objects.filter(is_deleted=False)
     if user is None:
         return Individual.objects.none()
+    persons = Individual.objects.all() if include_deleted else Individual.objects.filter(is_deleted=False)
+    return filter_persons(user, _in_locations(user, persons))
+
+
+def _in_locations(user, persons):
+    """``persons`` of the locations of ``user``. Unless unrestricted, a person counts when its own location is in the
+    user's locations, or when it has a location and a household whose location is in them: a person or a household
+    without a location is no one's."""
+    from django.db.models import Q
+    from individual.models import GroupIndividual
+
     if _unrestricted(user):
         return persons
     allowed = allowed_location_ids(user)
     if not allowed:
-        return Individual.objects.none()
+        return persons.none()
     in_households = GroupIndividual.objects.filter(
         is_deleted=False, group__is_deleted=False, group__location_id__in=allowed).values("individual_id")
     # A subquery: a join on the memberships would give a person once per household.
