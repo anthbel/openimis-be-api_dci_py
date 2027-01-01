@@ -343,6 +343,8 @@ locations. A person outside them is not found (HTTP 404) by detail or update and
 search. A superuser, a deployment without row security or with location's `no_location_check`
 reads and writes every person. An async search run without a user reads no person.
 
+A module can narrow these persons further for a caller (see Person Filters).
+
 `POST registry/person` creates the person at the location its addresses name by
 `location_code`: exactly one valid location, one of the caller's locations (any location for a
 superuser); otherwise it is refused (HTTP 400). The person is saved with the caller as its
@@ -483,6 +485,20 @@ Receivers pull provider pages on their own schedule; nothing is pushed to them. 
 records are pushed to subscribers only when `DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL=True`, and
 it defaults to `False`.
 
+## Person Filters
+
+A module that holds rules on the persons an account may be shown registers a filter from its `ready()` with
+`api_dci.person_filters.register_person_filter(dotted_path)`. The path names a callable:
+
+- `(user, persons) -> persons`: given the calling account and an `Individual` queryset, it returns that queryset
+  narrowed to the persons the account may be shown.
+
+Every registered filter applies to every caller, a superuser included, after the caller's locations, wherever a
+person is read: sync search, the async search callback, detail, update and person notifications. A person a filter
+leaves out is answered as one that does not exist: absent from a search and its `total_count`, not found (HTTP 404)
+by detail and update, and never notified. The path is resolved when registered; a path that does not resolve to a
+callable stops startup. A filter that raises fails the request, and no person is returned.
+
 ## Module Structure
 
 ```
@@ -494,6 +510,7 @@ openimis-be-api_dci_py/
 │   ├── permissions.py       # Permission classes
 │   ├── throttling.py        # Per-account rate limit of search and person reads
 │   ├── record_providers.py  # Record provider registry and search dispatch
+│   ├── person_filters.py    # Registry of the filters narrowing the persons a caller reads
 │   ├── client.py            # Outbound DCI search client
 │   ├── serializers/         # DCI serializers
 │   │   ├── __init__.py
