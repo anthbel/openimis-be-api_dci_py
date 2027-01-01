@@ -197,23 +197,25 @@ class _Echo(BaseHTTPRequestHandler):
         pass
 
 
-class NotificationClientTest(SimpleTestCase):
-    def serve(self, status, location=None, handler=_Recorder):
-        server = HTTPServer(("127.0.0.1", 0), handler)
-        server.status, server.location, server.posted = status, location, []
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(thread.join)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        return server
+def serve(test, status, location=None, handler=_Recorder):
+    """A subscriber on a free local port for the duration of ``test``."""
+    server = HTTPServer(("127.0.0.1", 0), handler)
+    server.status, server.location, server.posted = status, location, []
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    test.addCleanup(thread.join)
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    return server
 
+
+class NotificationClientTest(SimpleTestCase):
     def test_a_redirect_from_the_subscriber_sends_nothing_further(self):
         for status in (307, 308):
             with self.subTest(status=status):
-                elsewhere = self.serve(200)
+                elsewhere = serve(self, 200)
                 target = f"http://127.0.0.1:{elsewhere.server_port}/elsewhere"
-                subscriber = self.serve(status, location=target)
+                subscriber = serve(self, status, location=target)
                 subscription = DCISubscription(
                     subscription_code=f"sub-redirect-{status}",
                     sender_uri=f"http://127.0.0.1:{subscriber.server_port}/notify")
@@ -227,7 +229,7 @@ class NotificationClientTest(SimpleTestCase):
     def test_the_reason_of_a_failure_holds_no_part_of_the_subscribers_answer(self):
         for status, reason in ((422, "HTTP 422"), (None, "ClientResponseError")):
             with self.subTest(status=status):
-                server = self.serve(status, handler=_Echo)
+                server = serve(self, status, handler=_Echo)
                 result, = DCINotificationClient(timeout_seconds=5).propagate_notifications(
                     notification_payload={"message": {"name": "Echoedname"}},
                     subscribers=[DCISubscription(subscription_code=f"sub-echo-{status}",

@@ -15,13 +15,14 @@ from openIMIS.openimisapps import openimis_apps
 
 from .models import DCINotificationLog
 from .subscriptions import DCINotificationManager, DCISubscriptionFilter
+from .subscriptions.notification_client import TIMEOUT_REASON
 from .configurations import DCIConfig
 from .utils.log_safety import exception_trace
 
 logger = logging.getLogger(__name__)
 imis_modules = openimis_apps()
 
-# How long a subscription is sent no person notification after one that got no HTTP answer.
+# How long an address is sent no person notification after a notification to it timed out.
 NO_ANSWER_PAUSE = timedelta(minutes=5)
 
 # The process's one notify thread, used without async mutations: persons are notified one at a time, in the order
@@ -105,29 +106,34 @@ def _notify_on_thread(event_type, person_id):
 
 
 def notify_person_event(event_type, person_id):
-    """Sends ``event_type`` on person ``person_id`` to each active subscription of the event, each with the record
-    ``subscriber_person_record`` gives it; a subscription it gives none is sent nothing. A subscription's filter
-    criteria are matched against that record. A failure on one subscription sends it nothing, and one that did not
-    answer within ``NO_ANSWER_PAUSE`` is left out."""
+    """Sends ``event_type`` on person ``person_id`` to each active subscription of the event whose filter the person
+    matches, each with the record ``subscriber_person_record`` gives it; a subscription it gives none is sent
+    nothing. A failure on one subscription sends it nothing. One whose address timed out within ``NO_ANSWER_PAUSE``
+    is left out before its account's rights are read, with a warning that names the person's id."""
+    from individual.models import Individual
+
+    from .converters.person_converter import PersonConverter
+
     include_deleted = event_type == 'DEREGISTER'
     subscription_filter = DCISubscriptionFilter(event_type=event_type, resource_type='Person')
     notification_manager = None
     notified = 0
     try:
-        subscriptions = subscription_filter.get_filtered_subscriptions()
+        subscriptions = subscription_filter.get_filtered_subscriptions(
+            {'identifier': PersonConverter.identifiers(Individual(id=person_id))})
     except Exception as e:
         logger.error(f"Error processing Individual {event_type} notification: {exception_trace(e)}")
         return
     for subscription in subscriptions:
         try:
-            if _gave_no_answer(subscription):
+            if _timed_out(subscription.sender_uri):
                 logger.warning(
-                    f"Individual {event_type} not notified to subscription {subscription.subscription_code}, "
-                    f"which did not answer its last notification"
+                    f"{event_type} of Individual {person_id} not notified to subscription "
+                    f"{subscription.subscription_code}: the last notification to its address timed out"
                 )
                 continue
             record = subscriber_person_record(subscription, person_id, include_deleted=include_deleted)
-            if record is None or not subscription_filter.matches(subscription, record):
+            if record is None:
                 continue
             notification_manager = notification_manager or DCINotificationManager()
             notification_manager.notify_subscribers(
@@ -146,13 +152,13 @@ def notify_person_event(event_type, person_id):
     logger.info(f"{notified} subscriptions given the {event_type} record of Individual {person_id}")
 
 
-def _gave_no_answer(subscription):
-    """Whether the last notification of ``subscription`` within ``NO_ANSWER_PAUSE`` got no HTTP answer: a timeout or
-    a failed connection. An error status is an answer."""
-    last = DCINotificationLog.objects.filter(
-        subscription=subscription, notification_time__gte=datetime.now() - NO_ANSWER_PAUSE,
-    ).order_by("-notification_time").values_list("notified_successfully", "http_status_code").first()
-    return last == (False, None)
+def _timed_out(sender_uri):
+    """Whether the last notification to ``sender_uri`` within ``NO_ANSWER_PAUSE``, of any subscription, timed out. No
+    other failure counts: an error status, a refused or a closed connection is not silence."""
+    last_error = DCINotificationLog.objects.filter(
+        subscription__sender_uri=sender_uri, notification_time__gte=datetime.now() - NO_ANSWER_PAUSE,
+    ).order_by("-notification_time").values_list("error", flat=True).first()
+    return (last_error or "").startswith(TIMEOUT_REASON)
 
 
 def subscriber_person_record(subscription, person_id, include_deleted=False):

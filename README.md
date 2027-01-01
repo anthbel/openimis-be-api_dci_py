@@ -325,7 +325,8 @@ it is. A superuser unsubscribes any code.
 
 With `DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL=True`, a person created, updated, deleted or restored
 through `individual`'s service notifies the subscriptions once the change commits;
-`api_dci/subscriptions/README.md` lists what notifies, what does not, the filters and the volume.
+`api_dci/subscriptions/README.md` lists what notifies, what does not, the filters, the volume and what to set up
+before turning it on.
 A person notification reaches a subscription only when the account that created it may read
 the person through the DCI API at the time it is sent: the account is active, holds the
 person query right (195701) and has the person among the persons of its locations. The

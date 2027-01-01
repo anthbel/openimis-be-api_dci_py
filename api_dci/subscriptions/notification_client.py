@@ -17,6 +17,9 @@ from ..utils.log_safety import exception_trace
 
 logger = logging.getLogger(__name__)
 
+# How the ``reason_of_failure`` of a notification that got no answer in time starts.
+TIMEOUT_REASON = "Timeout after"
+
 
 @dataclass
 class SubscriberNotificationOutput:
@@ -192,7 +195,7 @@ class DCINotificationClient:
             return SubscriberNotificationOutput(
                 subscription=subscription,
                 notification_success=False,
-                reason_of_failure=f"Timeout after {self.timeout_seconds}s"
+                reason_of_failure=f"{TIMEOUT_REASON} {self.timeout_seconds}s"
             )
 
         except Exception as e:

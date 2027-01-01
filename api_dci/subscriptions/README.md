@@ -119,8 +119,21 @@ The notifications are sent outside the saving request: by the Celery task `api_d
 `async_mutations` is on (the order of delivery is then not guaranteed), otherwise by one thread per process, in the
 order saved, with a queue in memory that is lost when the process is killed. Each person is one POST per subscription,
 one after the other: 10,000 persons created through the service are 10,000 POSTs to each subscription that may read
-them, and a file upload of 10,000 persons is none. A subscription whose last notification got no HTTP answer (timeout,
-failed connection) is sent no person notification for 5 minutes; those of that time are not sent later.
+them, and a file upload of 10,000 persons is none.
+
+When a notification times out, its `sender_uri` is sent no person notification for 5 minutes, whichever subscription it
+is for; those of that time are not sent later. Each one is a warning in the application log: the event, the person's id
+and the subscription, whether or not its account may read the person. Any other failure (connection refused or closed,
+error status) pauses nothing: it is a row of `tblDCINotificationLog`, and the next person is sent.
+
+### Before turning it on
+
+The Celery task shares the default queue with the users' own changes, which wait behind it when a subscriber is slow.
+Before setting `DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL=True` with `async_mutations` on:
+
+- route the task `api_dci.notify_person` to a queue of its own, with a worker that serves only that queue;
+- set `DCI_NOTIFICATION_TIMEOUT` lower than its default of 30 seconds: it bounds how long one notification holds the
+  worker. Keep it above the time the subscribers take to answer, since a later answer counts as a timeout.
 
 ## Configuration
 
@@ -134,7 +147,7 @@ Control notification behavior via environment variables:
 # 'individual_service.delete' (DEREGISTER event). A handler sends the SPDCI
 # Person record the Person search returns (PersonConverter) to each active
 # subscription whose event type matches, whose account may read the person
-# (see Security) and whose filter matches the record that account reads.
+# (see Security) and whose filter matches the person.
 DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL=False
 
 # HTTP timeout for notifications in seconds (default: 30)
@@ -221,8 +234,8 @@ Audit log of all notification attempts:
 
 - **No sender_uri**: Notification skipped, logged as failure
 - **HTTP 3xx/4xx/5xx**: Logged as failure with status code; a redirect is not followed
-- **Timeout**: Logged as failure with timeout message; the subscription is then paused (see What Notifies)
-- **Network error**: Logged as failure with the exception's class; the subscription is then paused (see What Notifies)
+- **Timeout**: Logged as failure with timeout message; its `sender_uri` is then paused (see What Notifies)
+- **Network error**: Logged as failure with the exception's class; the next person is sent
 - **Invalid headers**: Logged as failure
 
 Notifications are fire-and-forget with no automatic retry. Subscribers should implement idempotency and handle duplicate notifications.
