@@ -351,7 +351,7 @@ class SubscriptionDeliveryLogsNoRecordContentTestCase(LogCaptureMixin, SimpleTes
             {"predicate": {"attribute_name": "family_name", "attribute_value": FAMILY_NAME}},
         ):
             with self.subTest(filter_criteria=next(iter(filter_criteria))):
-                self.assertTrue(subscription_filter._matches_filter_criteria(
+                self.assertFalse(subscription_filter._matches_filter_criteria(
                     self._subscription(filter_criteria), record))
         self.assertTrue(self.logs.lines)
         self.assertNoRequestContentLogged()

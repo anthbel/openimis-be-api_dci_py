@@ -37,7 +37,7 @@ class SubscribeIndividualSignalSettingTestCase(SimpleTestCase):
         self.assertFalse(enabled)
         bind.assert_not_called()
 
-    def test_true_setting_binds_update_and_delete_signals(self):
+    def test_true_setting_binds_every_signal_individual_sends_on_a_saved_person(self):
         for value in ("True", "true"):
             with self.subTest(value=value):
                 enabled, bind = self._bind_with(value)
@@ -45,5 +45,6 @@ class SubscribeIndividualSignalSettingTestCase(SimpleTestCase):
                 bound = [c.args[0] for c in bind.call_args_list]
                 self.assertEqual(
                     bound,
-                    ["individual_service.create_or_update", "individual_service.delete"],
+                    ["individual_service.create", "individual_service.update", "individual_service.delete",
+                     "individual_service.undo_delete"],
                 )

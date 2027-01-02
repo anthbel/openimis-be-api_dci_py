@@ -17,6 +17,26 @@ class PersonConverter:
     """
 
     @staticmethod
+    def identifiers(individual):
+        """The ``identifier`` list of the record of ``individual``, read from its id alone."""
+        identifiers = [
+            {
+                "type": "openimis_uuid",
+                "value": str(individual.uuid),
+                "system": "openimis"
+            }
+        ]
+
+        # Add internal ID if available
+        if hasattr(individual, 'id') and individual.id:
+            identifiers.append({
+                "type": "openimis_id",
+                "value": str(individual.id),
+                "system": "openimis"
+            })
+        return identifiers
+
+    @staticmethod
     def individual_to_dci_person(individual):
         """
         Convert OpenIMIS Individual to SPDCI-compliant Person format.
@@ -30,21 +50,7 @@ class PersonConverter:
         person = {}
 
         # identifier (0...* DO.COM.01 Identifier)
-        person["identifier"] = [
-            {
-                "type": "openimis_uuid",
-                "value": str(individual.uuid),
-                "system": "openimis"
-            }
-        ]
-
-        # Add internal ID if available
-        if hasattr(individual, 'id') and individual.id:
-            person["identifier"].append({
-                "type": "openimis_id",
-                "value": str(individual.id),
-                "system": "openimis"
-            })
+        person["identifier"] = PersonConverter.identifiers(individual)
 
         # name (0...1 DO.COM.02 Name)
         if individual.first_name or individual.last_name:

@@ -323,8 +323,12 @@ caller as `user_created`. Unsubscribe applies to the caller's subscriptions: a c
 caller did not create is answered as an unknown code is, and the subscription is left as
 it is. A superuser unsubscribes any code.
 
+With `DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL=True`, a person created, updated, deleted or restored
+through `individual`'s service notifies the subscriptions once the change commits;
+`api_dci/subscriptions/README.md` lists what notifies, what does not, the filters, the volume and what to set up
+before turning it on.
 A person notification reaches a subscription only when the account that created it may read
-the person through the DCI API at the time of the event: the account is active, holds the
+the person through the DCI API at the time it is sent: the account is active, holds the
 person query right (195701) and has the person among the persons of its locations. The
 record is the SPDCI Person record the Person search returns, masked for that account unless
 it holds the masked-data right. The subscription's `sender_uri` must pass the allowed

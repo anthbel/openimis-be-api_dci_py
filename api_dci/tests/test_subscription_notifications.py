@@ -1,12 +1,10 @@
-"""Person notifications on the individual signal: each subscription receives a person only when the account that
-created it may read that person through the DCI API, with the fields masked to that account.
+"""Person notifications: each subscription receives a person only when the account that created it may read that
+person through the DCI API, with the fields masked to that account.
 
-The handlers are those ``bind_service_signals`` binds with DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL on, captured without
-binding them to the real service signals. The HTTP client is replaced: each test reads the payloads it was given.
-The notification client itself is tested against loopback HTTP servers.
+The HTTP client is replaced: each test reads the payloads it was given. The notification client itself is tested
+against loopback HTTP servers. The service calls that send a notification are tested in ``test_person_signals``.
 """
 import json
-import os
 import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from unittest import mock
@@ -29,14 +27,6 @@ from api_dci.tests.utils import CALLBACK_HOST, allow_callback_host
 
 SUBSCRIPTION_CREATE = "195711"
 NOTIFY_URI = f"https://{CALLBACK_HOST}/notify"
-
-
-def bound_handlers():
-    """The handlers ``bind_service_signals`` binds with the setting on, by signal name."""
-    with mock.patch.dict(os.environ, {"DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL": "true"}), \
-            mock.patch.object(signals, "bind_service_signal") as bind:
-        signals.bind_service_signals()
-    return {call.args[0]: call.args[1] for call in bind.call_args_list}
 
 
 @override_settings(ROW_SECURITY=True)
@@ -76,7 +66,6 @@ class PersonNotificationScopeTest(TestCase):
         client = mock.patch.object(DCINotificationClient, "propagate_notifications", side_effect=self._record)
         client.start()
         self.addCleanup(client.stop)
-        self.handlers = bound_handlers()
         self.person = Individual(
             first_name="Notifyfirst", last_name="Notifylast", dob="1990-01-15", location=self.village,
             json_ext={"phone": "+25779000002", "sex": "female", "income_band": "Notifyincome"})
@@ -95,7 +84,7 @@ class PersonNotificationScopeTest(TestCase):
         return subscription
 
     def update(self):
-        self.handlers["individual_service.create_or_update"](result=self.person)
+        signals.notify_person_event("UPDATE", str(self.person.id))
 
     def records(self):
         """The records sent, by subscription code."""
@@ -162,7 +151,7 @@ class PersonNotificationScopeTest(TestCase):
         self.subscribe(self.masked_reader, "sub-notify-masked")
         self.subscribe(self.far_reader, "sub-notify-far")
         self.person.delete(user=self.admin)
-        self.handlers["individual_service.delete"](result=self.person)
+        signals.notify_person_event("DEREGISTER", str(self.person.id))
         records = self.records()
         self.assertEqual(list(records), ["sub-notify-masked"])
         self.assertIn({"type": "openimis_id", "value": str(self.person.id), "system": "openimis"},
@@ -191,23 +180,42 @@ class _Recorder(BaseHTTPRequestHandler):
         pass
 
 
-class NotificationClientRedirectTest(SimpleTestCase):
-    def serve(self, status, location=None):
-        server = HTTPServer(("127.0.0.1", 0), _Recorder)
-        server.status, server.location, server.posted = status, location, []
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        self.addCleanup(thread.join)
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.shutdown)
-        return server
+class _Echo(BaseHTTPRequestHandler):
+    """Repeats each request it refuses: in the body of an answer of the server's ``status``, alone without one."""
 
+    def do_POST(self):
+        body = self.rfile.read(int(self.headers["Content-Length"]))
+        if self.server.status:
+            self.send_response(self.server.status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+        self.wfile.write(body)
+        self.close_connection = True
+
+    def log_message(self, *args):
+        pass
+
+
+def serve(test, status, location=None, handler=_Recorder):
+    """A subscriber on a free local port for the duration of ``test``."""
+    server = HTTPServer(("127.0.0.1", 0), handler)
+    server.status, server.location, server.posted = status, location, []
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    test.addCleanup(thread.join)
+    test.addCleanup(server.server_close)
+    test.addCleanup(server.shutdown)
+    return server
+
+
+class NotificationClientTest(SimpleTestCase):
     def test_a_redirect_from_the_subscriber_sends_nothing_further(self):
         for status in (307, 308):
             with self.subTest(status=status):
-                elsewhere = self.serve(200)
+                elsewhere = serve(self, 200)
                 target = f"http://127.0.0.1:{elsewhere.server_port}/elsewhere"
-                subscriber = self.serve(status, location=target)
+                subscriber = serve(self, status, location=target)
                 subscription = DCISubscription(
                     subscription_code=f"sub-redirect-{status}",
                     sender_uri=f"http://127.0.0.1:{subscriber.server_port}/notify")
@@ -217,3 +225,14 @@ class NotificationClientRedirectTest(SimpleTestCase):
                 self.assertEqual(elsewhere.posted, [])
                 self.assertFalse(results[0].notification_success)
                 self.assertEqual(results[0].http_status_code, status)
+
+    def test_the_reason_of_a_failure_holds_no_part_of_the_subscribers_answer(self):
+        for status, reason in ((422, "HTTP 422"), (None, "ClientResponseError")):
+            with self.subTest(status=status):
+                server = serve(self, status, handler=_Echo)
+                result, = DCINotificationClient(timeout_seconds=5).propagate_notifications(
+                    notification_payload={"message": {"name": "Echoedname"}},
+                    subscribers=[DCISubscription(subscription_code=f"sub-echo-{status}",
+                                                 sender_uri=f"http://127.0.0.1:{server.server_port}/notify")])
+                self.assertEqual((result.notification_success, result.http_status_code, result.reason_of_failure),
+                                 (False, status, reason))

@@ -188,7 +188,7 @@ class FilteredPersonTest(APITestCase):
                 ("DEREGISTER", self.withheld, {"sub-dci_filter_other"})):
             with self.subTest(event=event, person=person.last_name), \
                     mock.patch.object(DCINotificationClient, "propagate_notifications", return_value=[]) as sent:
-                notify_person_event(event, person)
+                notify_person_event(event, str(person.id))
                 self.assertEqual(
                     {call.kwargs["subscribers"][0].subscription_code for call in sent.call_args_list}
                     & {"sub-dci_filter_reader", "sub-dci_filter_other"}, expected)

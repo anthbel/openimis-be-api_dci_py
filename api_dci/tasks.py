@@ -2,6 +2,7 @@ import threading
 import requests
 import logging
 
+from celery import shared_task
 from django.db import connection
 
 from .callback_hosts import callback_allowed
@@ -11,6 +12,14 @@ from .record_providers import run_provider_search
 from .utils.log_safety import exception_trace
 
 logger = logging.getLogger(__name__)
+
+
+@shared_task(name="api_dci.notify_person")
+def notify_person(event_type, person_id):
+    """Notifies the subscriptions of ``event_type`` on person ``person_id``, read when the task runs."""
+    from .signals import notify_person_event
+
+    notify_person_event(event_type, person_id)
 
 
 class BackgroundSearchTask(threading.Thread):
