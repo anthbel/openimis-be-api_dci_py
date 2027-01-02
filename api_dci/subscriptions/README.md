@@ -130,7 +130,7 @@ from api_dci.signals import notify_person_event
 from individual.models import IndividualDataSource
 
 rows = IndividualDataSource.objects.filter(upload_id=UPLOAD_ID, individual_id__isnull=False, is_deleted=False)
-for person_id in rows.values_list("individual_id", flat=True).iterator():
+for person_id in rows.values_list("individual_id", flat=True).distinct().iterator():
     notify_person_event("REGISTER", str(person_id))
 ```
 
