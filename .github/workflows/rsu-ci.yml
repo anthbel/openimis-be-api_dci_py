@@ -5,6 +5,10 @@ on:
   push:
     branches: [rsu/26.10]
   workflow_dispatch:
+    inputs:
+      core_ref:
+        description: Branch of anthbel/openimis-be-core_py to test with
+        default: rsu/26.10
 
 # Runs the module's tests on the openIMIS release/26.10 assembly, with the individual module taken
 # from the anthbel fork (rsu/26.10), restricted to the modules it needs, on the openIMIS database image.
@@ -41,6 +45,11 @@ jobs:
           repository: anthbel/openimis-be-individual_py
           ref: rsu/26.10
           path: dep-individual
+      - uses: actions/checkout@v7
+        with:
+          repository: anthbel/openimis-be-core_py
+          ref: ${{ inputs.core_ref || 'rsu/26.10' }}
+          path: dep-core
       - uses: actions/setup-python@v7
         with:
           python-version: "3.11"
@@ -56,7 +65,8 @@ jobs:
           jq --arg keep "$BASE_MODULES" --arg extra "$EXTRA_MODULES" --arg name "$MODULE_NAME" '
             ($keep | split(" ")) as $kept
             | .modules |= (
-                map(select(.name as $n | $kept | index($n)))
+                map(select(.name as $n | $kept | index($n))
+                  | if .name == "core" then .pip = "-e ../../dep-core" else . end)
                 + ($extra | split(" ") | map(select(length > 0) | {name: ., pip: ("-e ../../dep-" + .)}))
                 + [{name: $name, pip: "-e ../../current-module"}]
               )

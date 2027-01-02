@@ -9,6 +9,8 @@ from unittest import mock
 
 from django.test import SimpleTestCase
 
+from core.service_signals import ServiceSignalBindType
+
 from api_dci import signals
 from api_dci.configurations import DCIConfig
 
@@ -23,8 +25,10 @@ class SubscribeIndividualSignalSettingTestCase(SimpleTestCase):
             if value is not None:
                 os.environ[SETTING] = value
             enabled = DCIConfig.get_subscribe_individual_signal()
-            with mock.patch.object(signals, "bind_service_signal") as bind:
+            with mock.patch.object(signals, "bind_service_signal") as bind, \
+                    mock.patch.object(signals, "observe_person_saves") as observe:
                 signals.bind_service_signals()
+        self.assertEqual(observe.called, enabled)
         return enabled, bind
 
     def test_unset_setting_binds_no_individual_signal(self):
@@ -42,9 +46,11 @@ class SubscribeIndividualSignalSettingTestCase(SimpleTestCase):
             with self.subTest(value=value):
                 enabled, bind = self._bind_with(value)
                 self.assertTrue(enabled)
-                bound = [c.args[0] for c in bind.call_args_list]
+                bound = [(c.args[0], c.kwargs["bind_type"]) for c in bind.call_args_list]
                 self.assertEqual(
                     bound,
-                    ["individual_service.create", "individual_service.update", "individual_service.delete",
-                     "individual_service.undo_delete"],
+                    [(name, bind_type)
+                     for name in ("individual_service.create", "individual_service.update",
+                                  "individual_service.delete", "individual_service.undo_delete")
+                     for bind_type in (ServiceSignalBindType.BEFORE, ServiceSignalBindType.AFTER)],
                 )

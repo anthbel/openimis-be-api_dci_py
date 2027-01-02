@@ -32,7 +32,7 @@ This module implements the following SPDCI (Social Protection Digital Convergenc
 #### Person Registry (IBR)
 - `POST /api/api_dci/registry/sync/search` - Synchronous search for Person records
 - `GET /api/api_dci/registry/person/{id}` - Retrieve a single Person by ID
-- `POST /api/api_dci/login/` - JWT authentication endpoint
+- `POST /api/api_dci/login/` - JWT authentication endpoint. The username and password of the body decide: a token or Basic credentials sent along are not read
 
 #### Planned Endpoints
 - `POST /api/api_dci/registry/search` - Asynchronous search (FR standard)
@@ -324,7 +324,8 @@ caller did not create is answered as an unknown code is, and the subscription is
 it is. A superuser unsubscribes any code.
 
 With `DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL=True`, a person created, updated, deleted or restored
-through `individual`'s service notifies the subscriptions once the change commits;
+through `individual`'s service or by a save of the `Individual` model notifies the subscriptions once the change
+commits; bulk inserts and SQL, which file uploads use, notify nobody;
 `api_dci/subscriptions/README.md` lists what notifies, what does not, the filters, the volume and what to set up
 before turning it on.
 A person notification reaches a subscription only when the account that created it may read

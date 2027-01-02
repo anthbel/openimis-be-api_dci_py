@@ -102,13 +102,42 @@ Content-Type: application/json
 
 ## What Notifies
 
-A successful call of `IndividualService.create`, `update`, `delete` or `undo_delete` notifies its person once, after
-the transaction commits. A call that fails, a transaction rolled back and a change waiting for an approval task
-notify nobody; the approved task calls the service, which then notifies.
+A person changed in a transaction is notified once, after the commit, by either of:
 
-What saves a person without calling the service notifies nobody: a file upload (creation and update), the location a
-person takes from its household, a duplicate merge, and the Person create and update endpoints of this module.
-Neither does a change of household membership.
+- a successful call of `IndividualService.create`, `update`, `delete` or `undo_delete`, which the Person create and
+  update endpoints of this module make;
+- a save of the `Individual` model that creates, deletes or restores a person, or changes what its record is built
+  from (names, date of birth, location, and the `sex`, `gender`, `phone`, `phone_number`, `email` and `address` keys
+  of `json_ext`): the location a person takes from its household, a duplicate merge (UPDATE of the person kept when
+  the merge fills its record, DEREGISTER of the one retired) and any other code that saves the model.
+
+A call that fails, a transaction rolled back and a change waiting for an approval task notify nobody; the approved
+task calls the service, which then notifies. A change of household membership that leaves the person's own record as it
+is notifies nobody.
+
+### File uploads
+
+Bulk inserts, queryset updates and SQL save no model and notify nobody. A file upload writes its persons that way, so
+the persons it creates or updates are not notified: an upload of 10,000 persons is no POST. Saving the households of an
+upload moves a member to its household's location when the two differ; that move is notified like any other.
+
+The Person search returns at most 100 persons and takes no date, so a subscriber cannot list an upload's persons with
+it. To send them, an operator runs in `python manage.py shell`, with `UPLOAD_ID` the id of the upload and the event
+`REGISTER` for an upload that creates persons, `UPDATE` for one that updates them:
+
+```python
+from api_dci.signals import notify_person_event
+from individual.models import IndividualDataSource
+
+rows = IndividualDataSource.objects.filter(upload_id=UPLOAD_ID, individual_id__isnull=False, is_deleted=False)
+for person_id in rows.values_list("individual_id", flat=True).distinct().iterator():
+    notify_person_event("REGISTER", str(person_id))
+```
+
+Each person is sent to the subscriptions whose account may read it, as the other notifications are, one POST after the
+other in the shell process.
+
+### Delivery
 
 The record is read when the notification is sent, so each subscription receives the person as it is then. An update
 after which the subscription's account may no longer read the person sends it nothing: the account is not given a
@@ -119,7 +148,7 @@ The notifications are sent outside the saving request: by the Celery task `api_d
 `async_mutations` is on (the order of delivery is then not guaranteed), otherwise by one thread per process, in the
 order saved, with a queue in memory that is lost when the process is killed. Each person is one POST per subscription,
 one after the other: 10,000 persons created through the service are 10,000 POSTs to each subscription that may read
-them, and a file upload of 10,000 persons is none.
+them.
 
 When a notification times out, its `sender_uri` is sent no person notification for 5 minutes, whichever subscription it
 is for; those of that time are not sent later. Each one is a warning in the application log: the event, the person's id
@@ -144,7 +173,8 @@ Control notification behavior via environment variables:
 # When True, api_dci binds handlers after the service signals
 # 'individual_service.create' and 'individual_service.undo_delete' (REGISTER
 # event), 'individual_service.update' (UPDATE event) and
-# 'individual_service.delete' (DEREGISTER event). A handler sends the SPDCI
+# 'individual_service.delete' (DEREGISTER event), and observes the saves of the
+# Individual model (see What Notifies). A handler sends the SPDCI
 # Person record the Person search returns (PersonConverter) to each active
 # subscription whose event type matches, whose account may read the person
 # (see Security) and whose filter matches the person.
