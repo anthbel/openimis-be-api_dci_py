@@ -4,13 +4,33 @@ DCI Login ViewSet
 Provides JWT authentication endpoint for DCI API.
 """
 from drf_spectacular.utils import extend_schema, inline_serializer
+from graphql_jwt.settings import jwt_settings
 from graphql_jwt.utils import jwt_payload
 from rest_framework import viewsets, serializers, exceptions
+from rest_framework.authentication import SessionAuthentication, get_authorization_header
 from rest_framework.permissions import AllowAny
 from rest_framework.response import Response
 
 from core.jwt import jwt_encode_user_key
+from core.jwt_authentication import JWTAuthentication
 from core.services import user_authentication
+
+
+class LoginAuthentication(SessionAuthentication):
+    """
+    Leaves the sign-in to the username and password of the request body.
+
+    A token or Basic credentials sent along are not read. A request with an open session
+    needs the CSRF token of that session, unless it comes with a token in its header: a
+    browser adds no such header to a form of another site. The rate limit of the API applies.
+    """
+
+    def authenticate(self, request):
+        JWTAuthentication.check_rate_limit(request)
+        prefix = f"{jwt_settings.JWT_AUTH_HEADER_PREFIX} ".lower().encode()
+        if get_authorization_header(request).lower().startswith(prefix):
+            return None
+        return super().authenticate(request)
 
 
 @extend_schema(
@@ -53,6 +73,7 @@ class DCILoginViewSet(viewsets.ViewSet):
     The token should be included in subsequent requests using the
     Authorization header: `Bearer <token>`
     """
+    authentication_classes = (LoginAuthentication,)
     permission_classes = (AllowAny,)
 
     def create(self, request, *args, **kwargs):

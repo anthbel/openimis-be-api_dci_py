@@ -32,7 +32,7 @@ This module implements the following SPDCI (Social Protection Digital Convergenc
 #### Person Registry (IBR)
 - `POST /api/api_dci/registry/sync/search` - Synchronous search for Person records
 - `GET /api/api_dci/registry/person/{id}` - Retrieve a single Person by ID
-- `POST /api/api_dci/login/` - JWT authentication endpoint
+- `POST /api/api_dci/login/` - JWT authentication endpoint. The username and password of the body decide: a token or Basic credentials sent along are not read
 
 #### Planned Endpoints
 - `POST /api/api_dci/registry/search` - Asynchronous search (FR standard)
