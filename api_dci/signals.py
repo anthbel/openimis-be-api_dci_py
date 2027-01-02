@@ -5,6 +5,7 @@ Turns the changes of a person, made through individual's services or by a save o
 subscription notifications.
 """
 import logging
+import threading
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
@@ -31,6 +32,14 @@ NO_ANSWER_PAUSE = timedelta(minutes=5)
 # The process's one notify thread, used without async mutations: persons are notified one at a time, in the order
 # saved. Its queue is in memory: what is still queued when the process is killed is not sent.
 _sender = ThreadPoolExecutor(max_workers=1, thread_name_prefix="api_dci_notify")
+
+# ``notified``: during a service call on a person, the persons the saves of that thread have notified.
+_call = threading.local()
+
+
+def _before_person_call(**kwargs):
+    """Before a service call on a person: starts the record of the persons its saves notify."""
+    _call.notified = set()
 
 
 def on_person_created(**kwargs):
@@ -70,6 +79,7 @@ def bind_service_signals():
         return
 
     for signal_name, handler in PERSON_SIGNALS.items():
+        bind_service_signal(signal_name, _before_person_call, bind_type=ServiceSignalBindType.BEFORE)
         bind_service_signal(signal_name, handler, bind_type=ServiceSignalBindType.AFTER)
     observe_person_saves()
 
@@ -93,7 +103,11 @@ def _before_person_save(sender, instance, raw=False, **kwargs):
 def _after_person_save(sender, instance, **kwargs):
     event_type = instance.__dict__.pop("_dci_event", None)
     if event_type:
-        _notify_after_commit(event_type, str(instance.id))
+        person_id = str(uuid.UUID(str(instance.id)))
+        _notify_after_commit(event_type, person_id)
+        notified = getattr(_call, "notified", None)
+        if notified is not None:
+            notified.add(person_id)
 
 
 def _saved_event(person):
@@ -116,9 +130,11 @@ def _saved_event(person):
 
 
 def _notify_service_call(event_type, result=None, data=None, **kwargs):
-    """Notifies ``event_type`` on the person a service call saved; nothing for a call that failed."""
+    """Notifies ``event_type`` on the person of a service call, unless a save of the call has notified it: a call
+    that leaves the record as it is still notifies. Nothing for a call that failed."""
+    notified, _call.notified = getattr(_call, "notified", None) or set(), None
     person_id = _saved_person_id(result, data)
-    if person_id is not None:
+    if person_id is not None and person_id not in notified:
         _notify_after_commit(event_type, person_id)
 
 
