@@ -324,7 +324,8 @@ caller did not create is answered as an unknown code is, and the subscription is
 it is. A superuser unsubscribes any code.
 
 With `DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL=True`, a person created, updated, deleted or restored
-through `individual`'s service notifies the subscriptions once the change commits;
+through `individual`'s service or by a save of the `Individual` model notifies the subscriptions once the change
+commits; bulk inserts and SQL, which file uploads use, notify nobody;
 `api_dci/subscriptions/README.md` lists what notifies, what does not, the filters, the volume and what to set up
 before turning it on.
 A person notification reaches a subscription only when the account that created it may read

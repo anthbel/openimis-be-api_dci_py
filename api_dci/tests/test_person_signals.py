@@ -4,11 +4,14 @@ signals. ``PersonSignalTest`` replaces the HTTP client and reads the notificatio
 import os
 import uuid
 from datetime import datetime, timedelta
-from unittest import mock
+from unittest import mock, skipUnless
 
+from django.apps import apps
 from django.db import connection, transaction
+from django.db.models.signals import post_save, pre_save
 from django.test import SimpleTestCase, TestCase, override_settings
 from django.test.utils import CaptureQueriesContext
+from rest_framework.test import APIClient
 
 from core.models import InteractiveUser, User, UserRole
 from core.signals import REGISTERED_SERVICE_SIGNALS
@@ -23,7 +26,10 @@ from api_dci import signals
 from api_dci.models import DCINotificationLog, DCISubscription
 from api_dci.subscriptions.notification_client import DCINotificationClient, SubscriberNotificationOutput
 from api_dci.tasks import notify_person
-from api_dci.tests.test_person_access import PERSON_QUERY, clear_location_cache, make_location, role_user
+from api_dci.tests.test_person_access import (
+    CREATE_URL, PERSON_CREATE, PERSON_QUERY, PERSON_UPDATE, UPDATE_URL, clear_location_cache, header, make_location,
+    role_user,
+)
 from api_dci.tests.test_subscription_notifications import serve
 from api_dci.tests.utils import CALLBACK_HOST, allow_callback_host
 
@@ -35,6 +41,8 @@ def bind(test):
     """Binds the handlers for one test, twice, as the module's ``ready`` and the assembly do."""
     for name, handler in signals.PERSON_SIGNALS.items():
         test.addCleanup(REGISTERED_SERVICE_SIGNALS[name].after_service_signal.disconnect, handler)
+    for model_signal, uid in ((pre_save, "api_dci_person_pre_save"), (post_save, "api_dci_person_post_save")):
+        test.addCleanup(model_signal.disconnect, sender=Individual, dispatch_uid=uid)
     with mock.patch.dict(os.environ, {"DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL": "true"}):
         signals.bind_service_signals()
         signals.bind_service_signals()
@@ -235,6 +243,11 @@ class PersonSignalTest(TestCase):
         self.assertTrue(result["success"], result)
         self.assertTrue(Group.objects.filter(groupindividuals__individual=row.individual).exists())
         self.assertEqual(self.notified(), [])
+        # The catch-up of subscriptions/README.md.
+        rows = IndividualDataSource.objects.filter(upload_id=upload.id, individual_id__isnull=False, is_deleted=False)
+        for person_id in rows.values_list("individual_id", flat=True).iterator():
+            signals.notify_person_event("REGISTER", str(person_id))
+        self.assertEqual(self.notified(), [("sub-signal", "REGISTER")])
 
     def test_a_subscriber_that_times_out_is_left_out_for_a_while(self):
         person_id = self.create()
@@ -293,6 +306,132 @@ class PersonSignalTest(TestCase):
         self.assertEqual(self.sent, [])
         notify_person(*delay.call_args.args)
         self.assertEqual(self.notified(), [("sub-signal", "REGISTER")])
+
+    def _endpoint_client(self):
+        client = APIClient()
+        client.force_authenticate(
+            user=role_user("dci_signal_writer", [PERSON_CREATE, PERSON_UPDATE], ["DCIS-D"]))
+        return client
+
+    def test_the_person_create_and_update_endpoints_notify_once(self):
+        client = self._endpoint_client()
+
+        def message(action, person):
+            return {"signature": "", "header": header(action),
+                    "message": {"transaction_id": f"txn-{action}", "person": person}}
+
+        created = self.commit(lambda: client.post(CREATE_URL, message("create", {
+            "name": {"given_name": "Endpoint", "family_name": "Signal"}, "birth_date": "1990-01-15T00:00:00Z",
+            "address": [{"location_code": self.village.code}]}), format="json"))
+        self.assertEqual(created.status_code, 200, created.content)
+        person = Individual.objects.get(first_name="Endpoint", last_name="Signal")
+        self.assertEqual(person.location_id, self.village.id)
+        self.assertEqual(self.notified(), [("sub-signal", "REGISTER")])
+        updated = self.commit(lambda: client.put(UPDATE_URL.format(person.id), message("update", {
+            "name": {"given_name": "Renamed"}, "phone_number": ["+25779000042"]}), format="json"))
+        self.assertEqual(updated.status_code, 200, updated.content)
+        self.assertEqual(self.sent[0][2]["name"]["given_name"], "Renamed")
+        self.assertEqual(self.sent[0][2]["phone_number"], ["+25779000042"])
+        self.assertEqual(self.notified(), [("sub-signal", "UPDATE")])
+
+    def test_a_household_location_change_notifies_each_member_once(self):
+        head, other = self.create(first_name="Head"), self.create(first_name="Other")
+        self.sent.clear()
+        household = self.commit(GroupService(self.admin).create, {
+            "code": "DCIS-MOVE", "location_id": self.village.id,
+            "individuals_data": [{"individual_id": head, "role": GroupIndividual.Role.HEAD},
+                                 {"individual_id": other}]})
+        self.assertTrue(household["success"], household)
+        self.assertEqual(self.notified(), [])
+        near = make_location("DCIS-D-V9", "V", self.village.parent)
+        clear_location_cache()
+        for village, expected in ((near, [("sub-signal", "UPDATE")] * 2), (self.far_village, [])):
+            with self.subTest(village=village.code):
+                result = self.commit(GroupService(self.admin).update, {
+                    "id": household["data"]["id"], "location_id": village.id})
+                self.assertTrue(result["success"], result)
+                self.assertEqual(Individual.objects.get(id=other).location_id, village.id)
+                notified_persons = {identifier["value"] for _code, _event, record in self.sent
+                                    for identifier in record["identifier"] if identifier["type"] == "openimis_id"}
+                self.assertEqual(notified_persons, {head, other} if expected else set())
+                self.assertEqual(self.notified(), expected)
+
+    @skipUnless(apps.is_installed("deduplication"), "deduplication is not installed")
+    def test_a_merge_notifies_the_kept_person_and_the_retired_one(self):
+        from deduplication.services import merge_subjects
+
+        kept = self.create(first_name="Kept")
+        for policy in ("delete", "retire"):
+            with self.subTest(policy=policy):
+                retired = self.create(first_name="Retired", json_ext={"phone": f"+2577900{len(policy)}"})
+                Individual.objects.filter(id=kept).update(json_ext={})
+                self.sent.clear()
+                self.commit(lambda: merge_subjects(
+                    Individual.objects.get(id=kept), Individual.objects.get(id=retired), self.admin, policy=policy))
+                self.assertEqual(sorted(event for _code, event, _record in self.sent), ["DEREGISTER", "UPDATE"])
+                self.sent.clear()
+
+    def test_a_save_outside_the_services_notifies_what_changes_the_record(self):
+        person = Individual(first_name="Direct", last_name="Signal", dob="1990-01-15", location=self.village)
+        self.commit(lambda: person.save(user=self.admin))
+        self.assertEqual(self.notified(), [("sub-signal", "REGISTER")])
+        for change, event in (
+            ({"first_name": "Renamed"}, "UPDATE"),
+            ({"dob": "1991-01-15"}, "UPDATE"),
+            ({"json_ext": {"phone": "+25779000001"}}, "UPDATE"),
+            ({"json_ext": {"phone": "+25779000001", "group_code": "DCIS-H"}}, None),
+        ):
+            with self.subTest(change=change):
+                stored = Individual.objects.get(id=person.id)
+                for field, value in change.items():
+                    setattr(stored, field, value)
+                self.commit(lambda: stored.save(user=self.admin))
+                self.assertEqual(self.notified(), [("sub-signal", event)] if event else [])
+        stored = Individual.objects.get(id=person.id)
+        self.commit(lambda: stored.delete(user=self.admin))
+        self.assertEqual(self.notified(), [("sub-signal", "DEREGISTER")])
+        stored.is_deleted = False
+        self.commit(lambda: stored.save(user=self.admin))
+        self.assertEqual(self.notified(), [("sub-signal", "REGISTER")])
+
+    def test_the_changes_of_a_person_in_one_transaction_notify_once(self):
+        person_id = self.create()
+        self.notified()
+
+        def rename_twice():
+            with transaction.atomic():
+                self.service.update({"id": person_id, "first_name": "Once"})
+                self.service.update({"id": person_id, "first_name": "Twice"})
+
+        def create_and_rename():
+            with transaction.atomic():
+                created = self.service.create({
+                    "first_name": "New", "last_name": "Person", "dob": "1990-01-15", "location_id": self.village.id})
+                self.service.update({"id": created["data"]["id"], "first_name": "Newer"})
+
+        def rename_and_delete():
+            with transaction.atomic():
+                self.service.update({"id": person_id, "first_name": "Gone"})
+                self.service.delete({"id": person_id})
+
+        for call, event in (
+                (rename_twice, "UPDATE"), (create_and_rename, "REGISTER"), (rename_and_delete, "DEREGISTER")):
+            with self.subTest(call=call.__name__):
+                self.commit(call)
+                self.assertEqual(self.notified(), [("sub-signal", event)])
+
+    def test_a_change_after_one_rolled_back_is_notified(self):
+        person_id = self.create()
+        self.notified()
+
+        def rolled_back_then_kept():
+            with self.assertRaises(RuntimeError), transaction.atomic():
+                self.service.delete({"id": person_id})
+                raise RuntimeError
+            self.service.update({"id": person_id, "first_name": "Kept"})
+
+        self.commit(rolled_back_then_kept)
+        self.assertEqual(self.notified(), [("sub-signal", "UPDATE")])
 
 
 class PersonDeliveryTest(SimpleTestCase):
