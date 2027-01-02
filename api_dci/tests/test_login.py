@@ -122,6 +122,16 @@ class LoginRefusedBeforeThePasswordTest(LoginTestCase):
                 self.assertEqual(403, response.status_code)
                 self.assertEqual("dci_admin", self.session_user(client))
 
+    def test_a_header_that_holds_no_token_does_not_stand_for_the_csrf_token(self):
+        for header in ("Bearer", "Bearer ", "Bearer one two", "Bearerx token", "Token token", "Basic eDp5"):
+            with self.subTest(header):
+                client = self.client_with("dci_admin")
+
+                response = self.login("dci_agent", client=client, headers={"HTTP_AUTHORIZATION": header})
+
+                self.assertEqual(403, response.status_code)
+                self.assertEqual("dci_admin", self.session_user(client))
+
     def test_a_session_with_its_csrf_token_signs_in_the_user_named(self):
         client = self.client_with("dci_admin", "not-a-token")
         client.cookies[settings.CSRF_COOKIE_NAME] = "a" * 32
