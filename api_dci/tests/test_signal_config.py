@@ -23,8 +23,10 @@ class SubscribeIndividualSignalSettingTestCase(SimpleTestCase):
             if value is not None:
                 os.environ[SETTING] = value
             enabled = DCIConfig.get_subscribe_individual_signal()
-            with mock.patch.object(signals, "bind_service_signal") as bind:
+            with mock.patch.object(signals, "bind_service_signal") as bind, \
+                    mock.patch.object(signals, "observe_person_saves") as observe:
                 signals.bind_service_signals()
+        self.assertEqual(observe.called, enabled)
         return enabled, bind
 
     def test_unset_setting_binds_no_individual_signal(self):

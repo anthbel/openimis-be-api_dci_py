@@ -1,9 +1,11 @@
 """
 DCI Signal Handlers
 
-Binds the service signals of a saved person to SPDCI subscription notifications.
+Turns the changes of a person, made through individual's services or by a save of the model, into SPDCI
+subscription notifications.
 """
 import logging
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta
 
@@ -11,6 +13,7 @@ import core
 from core.service_signals import ServiceSignalBindType
 from core.signals import bind_service_signal
 from django.db import connection, transaction
+from django.db.models.signals import post_save, pre_save
 from openIMIS.openimisapps import openimis_apps
 
 from .models import DCINotificationLog
@@ -32,17 +35,17 @@ _sender = ThreadPoolExecutor(max_workers=1, thread_name_prefix="api_dci_notify")
 
 def on_person_created(**kwargs):
     """After a service creates a person, or restores a deleted one (REGISTER)."""
-    _notify_after_commit('REGISTER', **kwargs)
+    _notify_service_call('REGISTER', **kwargs)
 
 
 def on_person_updated(**kwargs):
     """After a service updates a person (UPDATE)."""
-    _notify_after_commit('UPDATE', **kwargs)
+    _notify_service_call('UPDATE', **kwargs)
 
 
 def on_person_deleted(**kwargs):
     """After a service deletes a person (DEREGISTER)."""
-    _notify_after_commit('DEREGISTER', **kwargs)
+    _notify_service_call('DEREGISTER', **kwargs)
 
 
 # The service signals bound, each with its handler. The handlers are module functions: a signal connects the same
@@ -56,7 +59,8 @@ PERSON_SIGNALS = {
 
 
 def bind_service_signals():
-    """Binds ``PERSON_SIGNALS`` when the individual module is installed and DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL is on."""
+    """Binds ``PERSON_SIGNALS`` and observes the person saves, when the individual module is installed and
+    DCI_SUBSCRIBE_INDIVIDUAL_SIGNAL is on."""
     if "individual" not in imis_modules:
         logger.info("Individual module not available, skipping DCI signal binding")
         return
@@ -67,23 +71,96 @@ def bind_service_signals():
 
     for signal_name, handler in PERSON_SIGNALS.items():
         bind_service_signal(signal_name, handler, bind_type=ServiceSignalBindType.AFTER)
+    observe_person_saves()
 
     logger.info("DCI subscription signals bound successfully")
 
 
-def _notify_after_commit(event_type, result=None, data=None, **kwargs):
-    """Notifies ``event_type`` on the person a service call saved once the transaction commits, outside the saving
-    request: in a Celery task when core's async mutations are on, otherwise on the notify thread. Nothing for a call
-    that failed or a transaction rolled back. A notification that cannot be queued is logged."""
-    from .tasks import notify_person
+def observe_person_saves():
+    """Notifies the persons a save of the model changes: household moves, duplicate merges and other writes that
+    call no individual service. Bulk inserts, queryset updates and SQL save no model and notify nothing."""
+    from individual.models import Individual
 
+    pre_save.connect(_before_person_save, sender=Individual, dispatch_uid="api_dci_person_pre_save")
+    post_save.connect(_after_person_save, sender=Individual, dispatch_uid="api_dci_person_post_save")
+
+
+def _before_person_save(sender, instance, raw=False, **kwargs):
+    # Read before the write: the instance forgets what it changed once saved.
+    instance._dci_event = None if raw else _saved_event(instance)
+
+
+def _after_person_save(sender, instance, **kwargs):
+    event_type = instance.__dict__.pop("_dci_event", None)
+    if event_type:
+        _notify_after_commit(event_type, str(instance.id))
+
+
+def _saved_event(person):
+    """The event the pending save of ``person`` is, or None when it leaves its Person record as it is."""
+    from .converters.person_converter import PersonConverter
+
+    if person._state.adding:
+        return 'REGISTER'
+    changed = person.get_dirty_fields(check_relationship=True)
+    if "is_deleted" in changed:
+        return 'DEREGISTER' if person.is_deleted else 'REGISTER'
+    if person.is_deleted:
+        return None
+    if any(field in changed for field in PersonConverter.RECORD_FIELDS):
+        return 'UPDATE'
+    before, after = changed.get("json_ext", person.json_ext) or {}, person.json_ext or {}
+    if any(before.get(key) != after.get(key) for key in PersonConverter.RECORD_JSON_KEYS):
+        return 'UPDATE'
+    return None
+
+
+def _notify_service_call(event_type, result=None, data=None, **kwargs):
+    """Notifies ``event_type`` on the person a service call saved; nothing for a call that failed."""
     person_id = _saved_person_id(result, data)
-    if person_id is None:
-        return
-    if core.async_mutations:
-        transaction.on_commit(lambda: notify_person.delay(event_type, person_id), robust=True)
-    else:
-        transaction.on_commit(lambda: _sender.submit(_notify_on_thread, event_type, person_id), robust=True)
+    if person_id is not None:
+        _notify_after_commit(event_type, person_id)
+
+
+class _PersonNotification:
+    """The one notification of a person sent when a transaction commits; ``events`` are what was saved in it."""
+
+    def __init__(self, person_id, event_type):
+        self.person_id = person_id
+        self.events = {event_type}
+        self.sent = False
+
+    def send(self):
+        from .tasks import notify_person
+
+        self.sent = True
+        event_type = self._event_type()
+        if core.async_mutations:
+            notify_person.delay(event_type, self.person_id)
+        else:
+            _sender.submit(_notify_on_thread, event_type, self.person_id)
+
+    def _event_type(self):
+        """The one event recorded. Of several, some of them possibly rolled back, what the stored person calls for."""
+        if len(self.events) == 1:
+            return next(iter(self.events))
+        from individual.models import Individual
+
+        if Individual.objects.filter(id=self.person_id, is_deleted=True).exists():
+            return 'DEREGISTER'
+        return 'REGISTER' if 'REGISTER' in self.events else 'UPDATE'
+
+
+def _notify_after_commit(event_type, person_id):
+    """Notifies the person once the transaction commits, outside the saving request: in a Celery task when core's
+    async mutations are on, otherwise on the notify thread. A person saved several times in the transaction is
+    notified once. Nothing for a transaction rolled back. A notification that cannot be queued is logged."""
+    for entry in transaction.get_connection().run_on_commit:
+        pending = getattr(entry[1], "__self__", None)
+        if isinstance(pending, _PersonNotification) and pending.person_id == person_id and not pending.sent:
+            pending.events.add(event_type)
+            return
+    transaction.on_commit(_PersonNotification(person_id, event_type).send, robust=True)
 
 
 def _saved_person_id(result, data):
@@ -94,7 +171,7 @@ def _saved_person_id(result, data):
     args, named = data or ((), {})
     obj_data = args[0] if args else named.get("obj_data")
     person_id = (result.get("data") or {}).get("id") or (obj_data or {}).get("id")
-    return str(person_id) if person_id else None
+    return str(uuid.UUID(str(person_id))) if person_id else None
 
 
 def _notify_on_thread(event_type, person_id):

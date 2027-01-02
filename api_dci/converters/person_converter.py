@@ -7,6 +7,8 @@ Follows SPDCI DO.IBR.01 Person Data Object specification.
 from datetime import datetime
 from typing import Dict, Optional, Tuple
 
+from core.service_errors import ServiceError
+
 
 class PersonConverter:
     """
@@ -15,6 +17,10 @@ class PersonConverter:
     Implements SPDCI Integrated Beneficiary Registry standard:
     https://standards.spdci.org/standards/wip-integrated-beneficiary-registry-v1.0.0/ibr/1.-crvs/data/data-objects/do.ibr.01-person
     """
+
+    # The person fields and json_ext keys its record is built from.
+    RECORD_FIELDS = ("first_name", "last_name", "dob", "location")
+    RECORD_JSON_KEYS = ("sex", "gender", "phone", "phone_number", "email", "address")
 
     @staticmethod
     def identifiers(individual):
@@ -387,7 +393,7 @@ class PersonConverter:
             ImportError: If Individual module not available
         """
         try:
-            from individual.models import Individual
+            from individual.services import IndividualService
         except ImportError:
             raise ImportError("Individual module not available")
 
@@ -412,9 +418,8 @@ class PersonConverter:
         base_data['json_ext'] = {**base_data.get('json_ext', {}), **json_ext}
         base_data['location'] = location
 
-        # Create Individual; the save records ``user`` as its creator and updater.
-        individual = Individual(**base_data)
-        individual.save(user=user)
+        # The service records ``user`` as the person's creator and updater.
+        individual = PersonConverter._saved_individual(IndividualService(user).create(base_data))
 
         return individual, json_ext
 
@@ -442,17 +447,13 @@ class PersonConverter:
         Raises:
             ValueError: If update fails
         """
+        from individual.services import IndividualService
+
         # Import JsonExtManager here to avoid circular imports
         from ..utils.json_ext_manager import JsonExtManager
 
         # Extract base Individual data (only fields provided)
         base_data = PersonConverter.dci_person_to_individual_data(spdci_person)
-
-        # Update base fields if provided
-        for field, value in base_data.items():
-            if field == 'json_ext':
-                continue  # Handle separately
-            setattr(individual, field, value)
 
         # Update json_ext with the person's own keys, then with registry-specific data
         current_json_ext = {**(individual.json_ext or {}), **base_data.get('json_ext', {})}
@@ -463,12 +464,17 @@ class PersonConverter:
             metadata=metadata
         )
 
-        individual.json_ext = updated_json_ext
+        result = IndividualService(user).update(
+            {**base_data, "id": str(individual.id), "json_ext": updated_json_ext})
 
-        # Set audit fields
-        individual.user_updated = user
+        return PersonConverter._saved_individual(result), updated_json_ext
 
-        # Save (HistoryBusinessModel handles versioning)
-        individual.save(user=user)
+    @staticmethod
+    def _saved_individual(result):
+        """The person a service call saved; raises the call's error when it failed."""
+        from individual.models import Individual
 
-        return individual, updated_json_ext
+        error = ServiceError.from_dict(result)
+        if error:
+            error.reraise()
+        return Individual.objects.get(id=result["data"]["id"])
