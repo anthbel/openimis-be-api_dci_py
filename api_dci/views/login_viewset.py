@@ -21,14 +21,14 @@ class LoginAuthentication(SessionAuthentication):
     Leaves the sign-in to the username and password of the request body.
 
     A token or Basic credentials sent along are not read. A request with an open session
-    needs the CSRF token of that session, unless it comes with a token in its header: a
-    browser adds no such header to a form of another site. The rate limit of the API applies.
+    needs the CSRF token of that session, unless its header holds a token: a browser adds
+    no such header to a form of another site. The rate limit of the API applies.
     """
 
     def authenticate(self, request):
         JWTAuthentication.check_rate_limit(request)
-        prefix = f"{jwt_settings.JWT_AUTH_HEADER_PREFIX} ".lower().encode()
-        if get_authorization_header(request).lower().startswith(prefix):
+        header = get_authorization_header(request).split()
+        if len(header) == 2 and header[0].lower() == jwt_settings.JWT_AUTH_HEADER_PREFIX.lower().encode():
             return None
         return super().authenticate(request)
 
